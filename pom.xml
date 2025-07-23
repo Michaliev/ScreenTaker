@@ -29,6 +29,16 @@
       <artifactId>opencv</artifactId>
       <version>4.9.0-0</version>
     </dependency>
+    <dependency>
+      <groupId>javaxt</groupId>
+      <artifactId>javaxt-core</artifactId>
+      <version>2.1.11</version>
+    </dependency>
   </dependencies>
-
+  <repositories>
+    <repository>
+      <id>javaxt.com</id>
+      <url>https://www.javaxt.com/maven</url>
+    </repository>
+  </repositories>
 </project>
