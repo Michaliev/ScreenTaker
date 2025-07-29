@@ -9,23 +9,17 @@ import org.opencv.imgcodecs.Imgcodecs;
 import org.opencv.imgproc.Imgproc;
 
 import javax.imageio.ImageIO;
-import javax.swing.*;
-import javax.swing.event.ChangeEvent;
-import javax.swing.event.ChangeListener;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Hashtable;
 
 import static composites.Helpers.*;
-import static screenCapture.Helper.paintRectangle;
-import static screenCapture.Helper.resizeQuality;
+import static org.opencv.core.CvType.CV_8UC1;
+import static screenCapture.Helper.*;
 
 
-class ElementFinder{
+class ElementFinder {
     public static void main(String... args) {
         clearFolder("src/main/resources/pictures/templates/");
 
@@ -35,124 +29,120 @@ class ElementFinder{
 
     @SneakyThrows
     public ElementFinder() {
-        changeSizeOfTemplate("skele.png", new Rectangle(75, 75));
         String templatePath = "src/main/resources/templates/mumm.png";
-//        BufferedImage bfImg = readImage(templatePath);
-//        saveFile(resizeImage(templatePath, new Rectangle(bfImg.getWidth(), bfImg.getHeight())), new StringBuilder(templatePath));
         String picturePath = "src/main/resources/pictures/main.png";
         isThereTemplateInPicture(picturePath, templatePath);
     }
 
     public void isThereTemplateInPicture(String picturePath, String templatePath) {
-        this.picturePath = picturePath;
-        this.templatePath = templatePath;
-        System.out.println("Round " + round++);
+        mainPath = picturePath;
+        System.out.println("Round " + round);
         match_method = 5;
-        Point firstFound = run(readImage(picturePath), readImage(templatePath), true);
-        System.out.println("FIRST " + firstFound);
-//        round = 0;
-//        Point secondFound = run(foundImage, readImage(templatePath), true);
-//        System.out.println("SECOND " + secondFound);
+        Guess firstFound = run(readImage(picturePath), readImage(templatePath), true);
+        Imgproc.rectangle(firstFound.mat, firstFound.getMatchLoc(), new Point(firstFound.getMatchLoc().x + templ.cols(), firstFound.getMatchLoc().y + templ.rows()),
+                new Scalar(255, 255, 255), 20, 8, 0);
+        saveFile(firstFound.foundImage, new StringBuilder("src/main/resources/pictures/templates/FIRST" + count++ + ".png"));
+
+        round = 0;
+        highestGuess = null;
+        Guess secondFound = run(firstFound.mat, templ, true, true);
+        saveFile(firstFound.foundImage, new StringBuilder("src/main/resources/pictures/templates/SECOND" + count++ + ".png"));
     }
 
     int round = 0;
-    String picturePath, templatePath;
     Boolean use_mask = false;
-    Mat img = new Mat(), templ = new Mat();
-    Mat mask = new Mat();
     int match_method;
-    JLabel imgDisplay = new JLabel(), resultDisplay = new JLabel();
-    int foundRound = -1;
-    BufferedImage foundImage;
-    Core.MinMaxLocResult found = new Core.MinMaxLocResult();
-    int foundFiles = 0;
+    int count = 0;
 
-    public static Mat BufferedImage2Mat(BufferedImage image) throws IOException {
+    public Mat bufferedImage2Mat(BufferedImage image) throws IOException {
         ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
         ImageIO.write(image, "png", byteArrayOutputStream);
         byteArrayOutputStream.flush();
         return Imgcodecs.imdecode(new MatOfByte(byteArrayOutputStream.toByteArray()), Imgcodecs.IMREAD_GRAYSCALE);
     }
 
+    Mat img = new Mat(), templ = new Mat();
+    Mat mask = new Mat();
+
+    String mainPath;
+
     @SneakyThrows
-    public Point run(BufferedImage image, BufferedImage templateImage, boolean saveFiles) {
-        foundRound = 0;
-        foundImage = null;
-        found = null;
-        Dimension templateDimension = new Dimension(templateImage.getWidth(), templateImage.getHeight());
-        Dimension imageDimension = new Dimension(image.getWidth(), image.getHeight());
+    public Guess run(Mat imageMat, Mat templateMat, boolean saveFiles, boolean once) {
+        highestGuess = new Guess(-1);
+        img = imageMat;
+        templ = templateMat;
+        Dimension templateDimension = new Dimension(templ.width(), templ.height());
+        Dimension imageDimension = new Dimension(img.width(), img.height());
         final int MINIMIZE_BY = 20;
 
-        System.out.println("RUN");
         while ((imageDimension.getHeight() > templateDimension.getHeight()) && (imageDimension.getWidth() > templateDimension.getWidth())) {
-            System.out.println("Round " + ++round);
-            img = BufferedImage2Mat(image);
-            templ = BufferedImage2Mat(templateImage);
+            Mat resize = new Mat();
+            Imgproc.resize(img, resize, new Size(imageDimension.width, imageDimension.height));
+            img = resize;
             if (img.empty() || templ.empty() || (use_mask && mask.empty())) {
                 System.out.println("Can't read one of the images");
                 System.exit(-1);
             }
-            getGuessLocation();
+            Guess guess = getCurrentGuess();
 
-            imageDimension = new Dimension(image.getWidth() - MINIMIZE_BY, image.getHeight() - MINIMIZE_BY);
-            image = resizeQuality(image, imageDimension, false);
-            if (saveFiles)
-                writeJPG(image, Files.newOutputStream(Path.of(templatePath)), 0.85f);
+            if (highestGuess == null || highestGuess.isGivenMaxBigger(guess.getMmr().maxVal))
+                highestGuess = guess;
+
+            if (once)
+                return guess;
+            Dimension target = new Dimension(img.width() - MINIMIZE_BY, img.height() - MINIMIZE_BY);
+            Dimension current = new Dimension(img.width(), img.height());
+            imageDimension = getScaledDimension(current, target);
+//            img = bufferedImage2Mat(image);
+
         }
+        System.out.println("Found at " + highestGuess.foundRound);
+        int dimensionResize = ((highestGuess.foundRound - 1) * MINIMIZE_BY);
+        paintRectangle(highestGuess.foundImage, new Rectangle((int) highestGuess.x, (int) highestGuess.y, templateDimension.width, templateDimension.height));
+        imageDimension = new Dimension(highestGuess.foundImage.getWidth() + dimensionResize, highestGuess.foundImage.getHeight() + dimensionResize);
 
-        int dimensionResize = ((foundRound - 1) * MINIMIZE_BY);
-        paintRectangle(foundImage, new Rectangle((int) found.maxLoc.x, (int) found.maxLoc.y, templateDimension.width, templateDimension.height));
-        Point foundPoint = new Point(found.maxLoc.x + templateDimension.getHeight() / 2, found.maxLoc.y + templateDimension.getWidth() / 2);
-        imageDimension = new Dimension(foundImage.getWidth() + dimensionResize, foundImage.getHeight() + dimensionResize);
-
-        foundImage = resizeQuality(foundImage, imageDimension, false);
-        if (saveFiles)
-            writeJPG(foundImage, Files.newOutputStream(Path.of("src/main/resources/pictures/" + foundFiles++ + ".png")), 0.85f);
-
-        return foundPoint;
+        highestGuess.foundImage = resizeQuality(highestGuess.foundImage, imageDimension, false);
+        return highestGuess;
     }
 
     @SneakyThrows
-    private Point getGuessLocation() {
+    public Guess run(BufferedImage image, BufferedImage templateImage, boolean saveFiles) {
+        return run(bufferedImage2Mat(image), bufferedImage2Mat(templateImage), saveFiles, false);
+    }
+
+    Guess highestGuess;
+
+    @SneakyThrows
+    private Guess getCurrentGuess() {
         System.out.println("Guessing location...");
+        Guess guess = new Guess(round);
         Mat result = new Mat();
         Mat img_display = new Mat();
+
         img.copyTo(img_display);
+        guess.setMat(img_display);
         int result_cols = img.cols() - templ.cols() + 1;
         int result_rows = img.rows() - templ.rows() + 1;
         result.create(result_rows, result_cols, CvType.CV_32FC1);
         Boolean method_accepts_mask = (Imgproc.TM_SQDIFF == match_method || match_method == Imgproc.TM_CCORR_NORMED);
-        if (use_mask && method_accepts_mask) {
+        if (use_mask && method_accepts_mask)
             Imgproc.matchTemplate(img, templ, result, match_method, mask);
-        } else {
-            Imgproc.matchTemplate(img, templ, result, match_method);
-        }
-        Point matchLoc;
+        else Imgproc.matchTemplate(img, templ, result, match_method);
+
         Core.MinMaxLocResult mmr = Core.minMaxLoc(result);
-        if (found == null || mmr.maxVal > found.maxVal) {
-            foundRound = round;
-            found = mmr;
-            foundImage = (BufferedImage) HighGui.toBufferedImage(img_display);
-        }
+        guess.setMatchLocMmr(mmr, match_method);
+        guess.setFoundImage((BufferedImage) HighGui.toBufferedImage(img));
 
-        if (match_method == Imgproc.TM_SQDIFF || match_method == Imgproc.TM_SQDIFF_NORMED) {
-            matchLoc = mmr.minLoc;
-        } else {
-            matchLoc = mmr.maxLoc;
-        }
-        Imgproc.rectangle(img_display, matchLoc, new Point(matchLoc.x + templ.cols(), matchLoc.y + templ.rows()),
-                new Scalar(0, 0, 0), 2, 8, 0);
-        Imgproc.rectangle(result, matchLoc, new Point(matchLoc.x + templ.cols(), matchLoc.y + templ.rows()),
-                new Scalar(0, 0, 0), 2, 8, 0);
+        Imgproc.rectangle(img_display, guess.getMatchLoc(), new Point(guess.getMatchLoc().x + templ.cols(), guess.getMatchLoc().y + templ.rows()),
+                new Scalar(0, 0, 0), 4, 8, 0);
+        Imgproc.rectangle(result, guess.getMatchLoc(), new Point(guess.getMatchLoc().x + templ.cols(), guess.getMatchLoc().y + templ.rows()),
+                new Scalar(0, 0, 0), 4, 8, 0);
         Image tmpImg = HighGui.toBufferedImage(img_display);
-        ImageIcon icon = new ImageIcon(tmpImg);
-
         saveFile((BufferedImage) tmpImg, new StringBuilder("src/main/resources/pictures/templates/" + round + ".png"));
-        imgDisplay.setIcon(icon);
-        result.convertTo(result, CvType.CV_8UC1, 255.0);
-        tmpImg = HighGui.toBufferedImage(result);
-        icon = new ImageIcon(tmpImg);
-        resultDisplay.setIcon(icon);
-        return found.maxLoc;
+        result.convertTo(result, CV_8UC1, 255.0);
+        System.out.println("Round " + ++round + " score : " + guess.getMmr().maxVal);
+
+
+        return guess;
     }
 }
