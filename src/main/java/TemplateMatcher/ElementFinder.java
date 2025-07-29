@@ -8,14 +8,16 @@ import org.opencv.highgui.HighGui;
 import org.opencv.imgcodecs.Imgcodecs;
 import org.opencv.imgproc.Imgproc;
 
+import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.event.ChangeEvent;
 import javax.swing.event.ChangeListener;
 import java.awt.*;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Hashtable;
 
 import static composites.Helpers.*;
@@ -46,11 +48,11 @@ class ElementFinder implements ChangeListener {
         this.templatePath = templatePath;
         System.out.println("Round " + round++);
         match_method = 5;
-        Point firstFound = run(picturePath, templatePath, false);
+        Point firstFound = run(readImage(picturePath), readImage(templatePath), true);
         System.out.println("FIRST " + firstFound);
-        round = 0;
-        Point secondFound = run(picturePath, templatePath, false);
-        System.out.println("SECOND " + secondFound);
+//        round = 0;
+//        Point secondFound = run(foundImage, readImage(templatePath), true);
+//        System.out.println("SECOND " + secondFound);
     }
 
     int round = 0;
@@ -63,48 +65,56 @@ class ElementFinder implements ChangeListener {
     int foundRound = -1;
     BufferedImage foundImage;
     Core.MinMaxLocResult found = new Core.MinMaxLocResult();
+    int foundFiles = 0;
+
+    public static Mat BufferedImage2Mat(BufferedImage image) throws IOException {
+        ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", byteArrayOutputStream);
+        byteArrayOutputStream.flush();
+        return Imgcodecs.imdecode(new MatOfByte(byteArrayOutputStream.toByteArray()), Imgcodecs.IMREAD_GRAYSCALE);
+    }
 
     @SneakyThrows
-    public Point run(String imagePath, String templatePath, boolean createFrame) {
+    public Point run(BufferedImage image, BufferedImage templateImage, boolean saveFiles) {
         foundRound = 0;
         foundImage = null;
         found = null;
-
-        BufferedImage templateImage = readImage(templatePath);
         Dimension templateDimension = new Dimension(templateImage.getWidth(), templateImage.getHeight());
-        BufferedImage image = readImage(imagePath);
         Dimension imageDimension = new Dimension(image.getWidth(), image.getHeight());
         final int MINIMIZE_BY = 20;
 
         System.out.println("RUN");
-        Path path = Paths.get(imagePath);
         while ((imageDimension.getHeight() > templateDimension.getHeight()) && (imageDimension.getWidth() > templateDimension.getWidth())) {
-            image = readImage(imagePath);
-            imageDimension = new Dimension(image.getWidth(), image.getHeight());
-            img = Imgcodecs.imread(imagePath, Imgcodecs.IMREAD_GRAYSCALE);
-            templ = Imgcodecs.imread(templatePath, Imgcodecs.IMREAD_GRAYSCALE);
+            System.out.println("Round " + ++round);
+            img = BufferedImage2Mat(image);
+            templ = BufferedImage2Mat(templateImage);
             if (img.empty() || templ.empty() || (use_mask && mask.empty())) {
                 System.out.println("Can't read one of the images");
                 System.exit(-1);
             }
             getGuessLocation();
-            System.out.println("Mimazing");
+
             imageDimension = new Dimension(image.getWidth() - MINIMIZE_BY, image.getHeight() - MINIMIZE_BY);
-            writeJPG(resizeQuality(image, imageDimension, false), Files.newOutputStream(path), 0.85f);
-            if (createFrame) createJFrame();
+            image = resizeQuality(image, imageDimension, false);
+            if (saveFiles)
+                writeJPG(image, Files.newOutputStream(Path.of(templatePath)), 0.85f);
         }
+
         int dimensionResize = ((foundRound - 1) * MINIMIZE_BY);
         paintRectangle(foundImage, new Rectangle((int) found.maxLoc.x, (int) found.maxLoc.y, templateDimension.width, templateDimension.height));
         Point foundPoint = new Point(found.maxLoc.x + templateDimension.getHeight() / 2, found.maxLoc.y + templateDimension.getWidth() / 2);
         imageDimension = new Dimension(foundImage.getWidth() + dimensionResize, foundImage.getHeight() + dimensionResize);
-        writeJPG(resizeQuality(foundImage, imageDimension, false), Files.newOutputStream(path), 0.85f);
+
+        foundImage = resizeQuality(foundImage, imageDimension, false);
+        if (saveFiles)
+            writeJPG(foundImage, Files.newOutputStream(Path.of("src/main/resources/pictures/" + foundFiles++ + ".png")), 0.85f);
 
         return foundPoint;
     }
 
     @SneakyThrows
     private Point getGuessLocation() {
-        System.out.println("Round " + round);
+        System.out.println("Guessing location...");
         Mat result = new Mat();
         Mat img_display = new Mat();
         img.copyTo(img_display);
@@ -124,7 +134,7 @@ class ElementFinder implements ChangeListener {
             found = mmr;
             foundImage = (BufferedImage) HighGui.toBufferedImage(img_display);
         }
-        mmr = found;
+
         if (match_method == Imgproc.TM_SQDIFF || match_method == Imgproc.TM_SQDIFF_NORMED) {
             matchLoc = mmr.minLoc;
         } else {
@@ -136,50 +146,13 @@ class ElementFinder implements ChangeListener {
                 new Scalar(0, 0, 0), 2, 8, 0);
         Image tmpImg = HighGui.toBufferedImage(img_display);
         ImageIcon icon = new ImageIcon(tmpImg);
-//        createFolder("src/main/resources/pictures/templates/" + round);
-        saveFile((BufferedImage) tmpImg, new StringBuilder("src/main/resources/pictures/templates/" + round++ + ".png"));
+
+        saveFile((BufferedImage) tmpImg, new StringBuilder("src/main/resources/pictures/templates/" + round + ".png"));
         imgDisplay.setIcon(icon);
         result.convertTo(result, CvType.CV_8UC1, 255.0);
         tmpImg = HighGui.toBufferedImage(result);
         icon = new ImageIcon(tmpImg);
         resultDisplay.setIcon(icon);
         return found.maxLoc;
-    }
-
-    @Override
-    public void stateChanged(ChangeEvent e) {
-        JSlider source = (JSlider) e.getSource();
-        if (!source.getValueIsAdjusting()) {
-            match_method = source.getValue();
-            getGuessLocation();
-        }
-    }
-
-    private void createJFrame() {
-        String title = "Source image; Control; Result image";
-        JFrame frame = new JFrame(title);
-        frame.setLayout(new GridLayout(2, 2));
-        frame.add(imgDisplay);
-        int min = 0, max = 5;
-        JSlider slider = new JSlider(JSlider.VERTICAL, min, max, match_method);
-        slider.setPaintTicks(true);
-        slider.setPaintLabels(true);
-        // Set the spacing for the minor tick mark
-        slider.setMinorTickSpacing(1);
-        // Customizing the labels
-        Hashtable<Integer, JLabel> labelTable = new Hashtable<>();
-        labelTable.put(new Integer(0), new JLabel("0 - SQDIFF"));
-        labelTable.put(new Integer(1), new JLabel("1 - SQDIFF NORMED"));
-        labelTable.put(new Integer(2), new JLabel("2 - TM CCORR"));
-        labelTable.put(new Integer(3), new JLabel("3 - TM CCORR NORMED"));
-        labelTable.put(new Integer(4), new JLabel("4 - TM COEFF"));
-        labelTable.put(new Integer(5), new JLabel("5 - TM COEFF NORMED : (Method)"));
-        slider.setLabelTable(labelTable);
-        slider.addChangeListener(this);
-        frame.add(slider);
-        frame.add(resultDisplay);
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.pack();
-        frame.setVisible(true);
     }
 }
