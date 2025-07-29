@@ -25,7 +25,7 @@ import static screenCapture.Helper.paintRectangle;
 import static screenCapture.Helper.resizeQuality;
 
 
-class ElementFinder implements ChangeListener {
+class ElementFinder{
     public static void main(String... args) {
         clearFolder("src/main/resources/pictures/templates/");
 
